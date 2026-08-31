@@ -27,7 +27,7 @@ _scripts_dir = Path(__file__).parent / "scripts"
 if str(_scripts_dir) not in sys.path:
     sys.path.insert(0, str(_scripts_dir))
 
-from bm25_retriever import get_index, get_skill_info
+from bm25_retriever import get_index, get_skill_info, retrieve_relevant
 
 logger = logging.getLogger(__name__)
 
@@ -179,7 +179,7 @@ def _on_pre_llm_call(session_id: str, user_message: str, **kwargs) -> dict | Non
         if index is None:
             return None
 
-        results = index.retrieve(user_message, top_k=TOP_K)
+        results = retrieve_relevant(index, user_message, top_k=TOP_K)
         if not results:
             return None
 

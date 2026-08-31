@@ -26,6 +26,23 @@ _SKIP_DIRS = (".archive", ".curator_backups", ".hub")
 K1 = 1.5
 B = 0.75
 
+# Words that describe the agent interaction rather than the user's task.
+# Filtering them only from queries preserves the corpus/index BM25 formulas
+# while preventing generic prompts from matching unrelated skill prose.
+_QUERY_STOP_WORDS = frozenset({
+    "a", "about", "agent", "agents", "an", "and", "are", "as", "at",
+    "be", "been", "before", "by", "can", "could", "do", "does", "for",
+    "from", "get", "has", "have", "help", "hermes", "how", "i", "if",
+    "in", "into", "is", "it", "its", "me", "my", "of", "on", "only",
+    "or", "please", "pull", "pulling", "relevance", "relevant", "should",
+    "skill", "skills", "than", "that", "the", "then", "this", "to",
+    "use", "using", "want", "was", "were", "what", "when", "where",
+    "which", "who", "why", "will", "with", "work", "working", "would",
+    "you", "your",
+})
+
+_MIN_SCORE_RATIO = 0.5
+
 
 # ─── Tokenizer ────────────────────────────────────────────────────────────────
 
@@ -52,6 +69,30 @@ def tokenize(text: str) -> list[str]:
     text = text.lower()
     text = re.sub(r"[^\w\s]", " ", text)
     return text.split()
+
+
+def retrieve_relevant(
+    index: "BM25Index",
+    query: str,
+    top_k: int = 5,
+    min_score_ratio: float = _MIN_SCORE_RATIO,
+) -> list[tuple[str, float]]:
+    """Return strong BM25 matches after removing generic query noise.
+
+    The relative cutoff is corpus-independent: candidates must score at least
+    ``min_score_ratio`` times the best result. A query containing only generic
+    interaction words returns no matches instead of arbitrary skills.
+    """
+    terms = [term for term in tokenize(query) if term not in _QUERY_STOP_WORDS]
+    if not terms or top_k < 1:
+        return []
+
+    candidates = index.retrieve(" ".join(terms), top_k=top_k)
+    if not candidates:
+        return []
+
+    cutoff = candidates[0][1] * min_score_ratio
+    return [(skill_id, score) for skill_id, score in candidates if score >= cutoff]
 
 
 # ─── Skill corpus loader ──────────────────────────────────────────────────────

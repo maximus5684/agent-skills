@@ -8,7 +8,7 @@ description: >-
   skills is a concern, or when skill discovery quality matters.
 license: MIT
 metadata:
-  version: 0.1.0
+  version: 0.1.1
   author: MH
   platforms: [linux, macos, windows]
   tags: [bm25, skill-retrieval, system-prompt, token-optimization, plugin]
@@ -38,9 +38,11 @@ Two-phase progressive disclosure:
    names only (descriptions stripped). All skills remain discoverable by name
    (~2K tokens instead of ~11.5K).
 
-2. **Phase 2 — Per-turn BM25 retrieval** (`pre_llm_call` hook): Tokenizes the
-   user message, ranks active skill descriptions with BM25 Okapi, and injects
-   the top-K matches (~300 tokens) as context above the user message.
+2. **Phase 2 — Per-turn BM25 retrieval** (`pre_llm_call` hook): Removes generic
+   agent-interaction words from the user message, ranks active skill
+   descriptions with BM25 Okapi, drops candidates scoring below 50% of the best
+   match, and injects up to the top-K strong matches (~300 tokens) as context
+   above the user message. Generic-only queries inject nothing.
 
 ## Architecture
 
@@ -129,14 +131,17 @@ silently empty. After restart, check the Hermes logs.
 
 ## How it works
 
-- **Tokenizer** — lowercases text, strips punctuation, splits on whitespace.
+- **Tokenizer** — lowercases text, strips punctuation, and splits on whitespace.
+  Query-only filtering removes generic agent-interaction words such as
+  `please`, `skills`, and `relevant`; corpus tokenization remains unchanged.
 - **Corpus** — each skill becomes `"name: description"` from SKILL.md YAML
   frontmatter. Disabled skills from `~/.hermes/config.yaml` are skipped.
 - **Index** — BM25 Okapi TF saturation + Lucene-style clipped IDF, stored as an
   inverted index: ``dict[str, list[tuple[int, float]]]`` mapping each term to a
   posting list of (doc_index, precomputed BM25 weight).
-- **Retrieve** — for each unique query token present in the index, walk its
-  posting list and accumulate scores; sort by descending score (score > 0 only).
+- **Retrieve** — for each unique informative query token present in the index,
+  walk its posting list and accumulate scores; sort by descending score, then
+  retain candidates scoring at least 50% of the best result.
 
 ## Performance
 

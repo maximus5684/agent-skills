@@ -155,6 +155,68 @@ def test_bm25_not_built_returns_empty():
     assert index.retrieve("query") == []
 
 
+# ─── relevance filtering ─────────────────────────────────────────────────────
+
+def test_retrieve_relevant_removes_generic_skill_query_noise():
+    index = br.BM25Index()
+    index.build(
+        ["aws", "retrieval", "analytics", "computer", "fork"],
+        [
+            "Use when working with AWS services and skills",
+            "BM25 hook retrieval relevance filtering for skill selection",
+            "Use for read only analytics reporting",
+            "Drive computer interactions while working",
+            "Fork GitHub repositories and create branches",
+        ],
+    )
+
+    results = br.retrieve_relevant(
+        index,
+        "Is the hook working and pulling only relevant skills?",
+        top_k=6,
+    )
+
+    assert [skill_id for skill_id, _score in results] == ["retrieval"]
+
+
+def test_retrieve_relevant_drops_weak_relative_matches():
+    index = br.BM25Index()
+    index.build(
+        ["strong", "python-only", "debug-only", "perf-only", "one", "two", "three"],
+        [
+            "python debugging performance profiling optimization",
+            "python packaging release metadata",
+            "debugging distributed services",
+            "performance benchmark validation",
+            "calendar scheduling reminders",
+            "image generation editing",
+            "cloud infrastructure deployment",
+        ],
+    )
+
+    results = br.retrieve_relevant(
+        index,
+        "python debugging performance",
+        top_k=6,
+    )
+
+    assert [skill_id for skill_id, _score in results] == ["strong"]
+
+
+def test_retrieve_relevant_returns_empty_for_generic_only_query():
+    index = br.BM25Index()
+    index.build(
+        ["alpha", "beta", "gamma"],
+        [
+            "Use skills for agent work",
+            "Relevant agent tooling",
+            "Working with Hermes skills",
+        ],
+    )
+
+    assert br.retrieve_relevant(index, "Please use the relevant skills", top_k=6) == []
+
+
 # ─── load_active_skills ──────────────────────────────────────────────────────
 
 def _write_skill(root: Path, rel: str, name: str, description: str) -> Path:
