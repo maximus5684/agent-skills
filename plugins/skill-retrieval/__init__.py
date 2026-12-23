@@ -17,6 +17,8 @@ Configuration:
   TOP_K defaults to 6. Override with env var ``SKILL_RETRIEVAL_TOP_K``.
 """
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import logging
 import os
 import sys
@@ -65,11 +67,8 @@ def _compact_skills_prompt():
     We wrap it: call the original, then strip all descriptions, keeping
     only skill names organized by category.
 
-    Partial-patch scenario: if ``run_agent`` cannot be imported (e.g. the
-    plugin is loaded outside a full Hermes runtime), only ``prompt_builder``
-    is patched.  Callers that resolve ``build_skills_system_prompt`` via
-    ``run_agent`` will still see the original (uncompacted) prompt.  The
-    retrieval hook (Phase 2) remains functional regardless.
+    Patch the source and any already-imported legacy aliases. Never import
+    the caller inside registration: it may be waiting on the plugin worker.
     """
     try:
         from agent import prompt_builder
@@ -80,24 +79,11 @@ def _compact_skills_prompt():
             logger.warning("Cannot locate prompt_builder — compaction skipped")
             return False
 
-    # The function is called via run_agent.build_skills_system_prompt(...)
-    # (see agent/system_prompt.py _ra() lazy reference). We must patch it
-    # on BOTH prompt_builder (source module) AND run_agent (caller module)
-    # so the patched version is resolved at call time.
-    try:
-        import run_agent
-    except ImportError:
-        try:
-            import hermes_agent.run_agent as run_agent
-        except ImportError:
-            logger.warning(
-                "Cannot locate run_agent — patching prompt_builder only"
-            )
-            run_agent = None
-
+    # During cold startup run_agent -> tools.schemas -> plugin discovery.
+    # Looking up a loaded alias is safe; importing waits on the parent's lock.
     original = prompt_builder.build_skills_system_prompt
     if getattr(original, "_skill_retrieval_patched", False):
-        return True  # Already patched
+        return True
 
     def compact_build(*args, **kwargs):
         # Call original to get the full prompt
@@ -160,13 +146,28 @@ def _compact_skills_prompt():
 
     compact_build._skill_retrieval_patched = True
     prompt_builder.build_skills_system_prompt = compact_build
-    if run_agent is not None:
-        run_agent.build_skills_system_prompt = compact_build
+    for name in ('run_agent', 'hermes_agent.run_agent'):
+        caller = sys.modules.get(name)
+        if caller is not None and vars(caller).get('build_skills_system_prompt') is original:
+            caller.build_skills_system_prompt = compact_build
     logger.info("System prompt compaction enabled (names-only skill index)")
     return True
 
 
 # ─── Phase 2: Per-turn retrieval hook ───────────────────────────────────────
+
+_omit_suggestions = ContextVar('skill_retrieval_omit_suggestions', default=False)
+
+
+@contextmanager
+def without_skill_suggestions():
+    """Omit only the skill suggestions for this isolated no-tools call."""
+    token = _omit_suggestions.set(True)
+    try:
+        yield
+    finally:
+        _omit_suggestions.reset(token)
+
 
 def _on_pre_llm_call(session_id: str, user_message: str, **kwargs) -> dict | None:
     """pre_llm_call hook — inject top-K relevant skills per turn.
@@ -174,6 +175,8 @@ def _on_pre_llm_call(session_id: str, user_message: str, **kwargs) -> dict | Non
     Called once per turn before the tool-calling loop. Returns a dict with
     a "context" key whose value is appended to the user message.
     """
+    if _omit_suggestions.get():
+        return None
     try:
         index = get_index()
         if index is None:

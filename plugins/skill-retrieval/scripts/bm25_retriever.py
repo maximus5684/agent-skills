@@ -97,6 +97,18 @@ def retrieve_relevant(
 
 # ─── Skill corpus loader ──────────────────────────────────────────────────────
 
+def _yaml_backend():
+    # Standalone installs use PyYAML. Recent managed Hermes environments ship
+    # their own safe loader instead, with the same safe_load/YAMLError surface.
+    try:
+        import yaml
+    except ModuleNotFoundError as error:
+        if error.name != 'yaml':
+            raise
+        import hermes_yaml as yaml
+    return yaml
+
+
 def _parse_skill_md(skill_md: Path) -> tuple[str, str]:
     """Return (name, description) parsed from a SKILL.md frontmatter.
 
@@ -105,7 +117,7 @@ def _parse_skill_md(skill_md: Path) -> tuple[str, str]:
     non-mapping) and for a file that cannot be read. Never raises, so one
     unreadable skill cannot abort the whole index build.
     """
-    import yaml
+    yaml = _yaml_backend()
 
     try:
         text = skill_md.read_text(errors="replace")
@@ -178,7 +190,7 @@ def load_active_skills() -> list[dict]:
     skills (~/.hermes/plugins/<plugin>/skills). Plugin skills are keyed as
     "<plugin>:<leaf>" so they never collide with standalone ids.
     """
-    import yaml
+    yaml = _yaml_backend()
 
     # Load disabled list
     disabled = set()
