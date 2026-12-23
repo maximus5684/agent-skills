@@ -15,6 +15,23 @@ def _load_plugin_module():
     return module
 
 
+def test_hot_reload_does_not_reuse_a_bare_helper(monkeypatch):
+    package = '_skill_reload_probe'
+    spec = util.spec_from_file_location(package, Path(__file__).parents[1] / '__init__.py')
+    module = util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, package, module)
+    # The old plugin stored its helper under a name not evicted with the plugin.
+    monkeypatch.setitem(sys.modules, 'bm25_retriever', br)
+    try:
+        spec.loader.exec_module(module)
+        assert module.get_index is not br.get_index
+        assert module.get_index.__module__ == package + '.scripts.bm25_retriever'
+    finally:
+        for name in tuple(sys.modules):
+            if name.startswith(package + '.'):
+                sys.modules.pop(name)
+
+
 def test_context_local_suspension_does_not_touch_other_turns(monkeypatch):
     from contextvars import Context
     import pytest

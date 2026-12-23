@@ -22,14 +22,13 @@ from contextvars import ContextVar
 import logging
 import os
 import sys
-from pathlib import Path
 
-# Ensure scripts/ is importable
-_scripts_dir = Path(__file__).parent / "scripts"
-if str(_scripts_dir) not in sys.path:
-    sys.path.insert(0, str(_scripts_dir))
-
-from bm25_retriever import get_index, get_skill_info, retrieve_relevant
+# Hermes evicts the plugin package and its children on reload. A bare import
+# would instead keep a possibly stale index and parser in the gateway.
+if __package__ and __package__ in sys.modules:
+    from .scripts.bm25_retriever import get_index, get_skill_info, retrieve_relevant
+else:  # Standalone tools and tests add scripts/ to their own import path.
+    from bm25_retriever import get_index, get_skill_info, retrieve_relevant
 
 logger = logging.getLogger(__name__)
 
